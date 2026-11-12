@@ -8,13 +8,12 @@ import csv
 import io
 
 APP_DIR = Path(__file__).resolve().parent
-MENU_DIR = Path(r"C:\Users\zxcge\OneDrive\Рабочий стол\MENU")
-DOWNLOADS_DIR = Path(r"C:\Users\zxcge\Downloads")
+DATA_DIR = APP_DIR / "DATA"
 FILES = {
-    "wares": (MENU_DIR, "Wares.txt"),
-    "prices": (DOWNLOADS_DIR, "PriceLists.txt"),
-    "lunch": (MENU_DIR, "LunchWares.txt"),
-    "bar": (DOWNLOADS_DIR, "BarCodes.txt"),
+    "wares": "Wares.txt",
+    "prices": "PriceLists.txt",
+    "lunch": "LunchWares.txt",
+    "bar": "BarCodes.txt",
 }
 
 
@@ -38,8 +37,8 @@ class Handler(SimpleHTTPRequestHandler):
         if urlparse(self.path).path != "/api/data":
             return super().do_GET()
         result, signature = {}, {}
-        for key, (folder, filename) in FILES.items():
-            path = folder / filename
+        for key, filename in FILES.items():
+            path = DATA_DIR / filename
             try:
                 raw = path.read_bytes()
                 try:
@@ -101,5 +100,5 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
     print("IFCM menu: http://127.0.0.1:8765/ifcm-digital-menu.html")
-    print(f"Watching menu folder: {MENU_DIR}")
+    print(f"Watching folder: {DATA_DIR}")
     server.serve_forever()
