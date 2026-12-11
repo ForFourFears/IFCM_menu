@@ -1,0 +1,13 @@
+[Unit]
+Description=IFCM digital menu
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ifcm-menu
+ExecStart=/usr/bin/python3 /opt/ifcm-menu/menu_server.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
