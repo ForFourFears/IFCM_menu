@@ -1,0 +1,11 @@
+{
+  "ifcm-hidden": "[]",
+  "ifcm-hiddenCategories": "[\"ГПЛ000581\",\"ГПЛ000575\",\"ГПЛ000135\",\"ГПЛ000267\",\"ГПЛ000277\"]",
+  "ifcm-mealMode": "manual",
+  "ifcm-mealManual": "2",
+  "ifcm-station": null,
+  "ifcm-priceList": null,
+  "ifcm-noCard": "factor",
+  "ifcm-showNoPrice": null,
+  "ifcm-factor": null
+}

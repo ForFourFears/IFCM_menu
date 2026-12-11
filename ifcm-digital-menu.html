@@ -18,7 +18,7 @@ const state={wares:JSON.parse(localStorage.getItem('ifcm-wares')||'[]'),prices:J
 const $=id=>document.getElementById(id);const localToday=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};const mealForNow=()=>{const d=new Date(),m=d.getHours()*60+d.getMinutes();return m>=420&&m<720?'1':m>=720&&m<1020?'2':m>=1020?'3':'0'};const applyMealMode=()=>{const auto=$('mealMode').value==='auto';$('meal').disabled=false;$('mealHint').hidden=false;if(auto)$('meal').value=mealForNow();else $('meal').value=localStorage.getItem('ifcm-mealManual')||$('meal').value||'2'};const clean=s=>(s??'').replace(/^\uFEFF/,'').trim();function splitNameWeight(name,weight,unit){let title=String(name??'').trim(),value=clean(weight);if(value){if(unit&&!value.toLowerCase().includes(unit.toLowerCase()))value+=' '+unit;return{title,weight:value}}const match=title.match(/^(.*?)(?:\s+)(\d+(?:[.,]\d+)?\s*(?:кг\.?|грамм(?:а|ов)?|гр\.?|г|мл|л|шт\.?|порц(?:ия|ии)?\.?))$/iu);return match?{title:match[1].trim(),weight:match[2].trim()}:{title,weight:''}}
 function parseDelimited(text){text=text.replace(/^\uFEFF/,'');const rows=[];let row=[],v='',q=false;for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'){if(q&&text[i+1]==='"'){v+='"';i++}else q=!q}else if(c===';'&&!q){row.push(v);v=''}else if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&text[i+1]==='\n')i++;row.push(v);if(row.some(x=>x.trim()))rows.push(row);row=[];v=''}else v+=c}row.push(v);if(row.some(x=>x.trim()))rows.push(row);const head=(rows.shift()||[]).map(x=>clean(x).replace(/;$/,''));return rows.map(a=>Object.fromEntries(head.map((h,i)=>[h,clean(a[i])])))}
 let folderSignature='';async function syncFolderData(){if(location.protocol==='file:')return;try{const r=await fetch('/api/data',{cache:'no-store'});if(!r.ok)return;const payload=await r.json();const sig=JSON.stringify(payload.signature);if(sig===folderSignature)return;folderSignature=sig;let changed=false;for(const key of ['wares','prices','lunch','bar']){const raw=payload.files[key];if(raw===null)continue;const rows=parseDelimited(raw);state[key]=rows;localStorage.setItem('ifcm-'+key,JSON.stringify(rows));changed=true}if(changed){$('menuDate').value=localToday();render();setStatus('Данные автоматически обновлены из папки DATA.',true)}}catch(e){console.warn('Не удалось обновить файлы из DATA',e)}}
-async function loadFile(input,key){const f=input.files[0];if(!f)return;try{const text=await f.text();state.files[key]=f.name;const rows=parseDelimited(text);state[key]=rows;localStorage.setItem('ifcm-'+key,JSON.stringify(rows));$('menuDate').value=localToday();render();}catch(e){setStatus('Не удалось прочитать или сохранить '+f.name+': '+e.message+' Попробуйте файлы меньшего размера.',false)}}
+async function loadFile(input,key){const f=input.files[0];if(!f)return;try{const bytes=new Uint8Array(await f.arrayBuffer());let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1251').decode(bytes)}let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));if(location.protocol!=='file:'){const upload=await fetch('/api/files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,base64:btoa(binary)})});if(!upload.ok)throw new Error('Сервер отклонил файл (HTTP '+upload.status+')')}state.files[key]=f.name;const rows=parseDelimited(text);state[key]=rows;localStorage.setItem('ifcm-'+key,JSON.stringify(rows));$('menuDate').value=localToday();render();if(location.protocol!=='file:')await syncFolderData();}catch(e){setStatus('Не удалось прочитать или сохранить '+f.name+': '+e.message+' Попробуйте файлы меньшего размера.',false)}}
 ['waresFile','pricesFile','lunchFile','barFile'].forEach((id,i)=>$(id).addEventListener('change',()=>loadFile($(id),['wares','prices','lunch','bar'][i])));
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function num(s){if(!s)return NaN;return Number(String(s).replace(',','.').replace(/\s/g,''))}function dateValue(s){const t=String(s||'').trim();if(/^\d{8}$/.test(t))return `${t.slice(0,4)}-${t.slice(4,6)}-${t.slice(6,8)}`;const d=new Date(t);return Number.isNaN(+d)?'':d.toISOString().slice(0,10)}
 function codeOf(w){return clean(w.Code||w.WaresCode)}function mealCodes(w){return String(w.ServiceCode||'').split(',').map(x=>x.trim()).filter(Boolean)}
@@ -36,7 +36,116 @@ function render(){priceOptions();$('factorRow').hidden=$('noCard').value!=='fact
 const term=$('search').value.trim().toLocaleLowerCase('ru'),categoryGroups=allCategoryGroups();$('categoryCount').textContent=`(${categoryGroups.size})`;$('categoryList').innerHTML=[...categoryGroups].sort((a,b)=>a[1].name.localeCompare(b[1].name,'ru')).map(([code,g])=>`<div class="admin-item"><input class="category-toggle" type="checkbox" data-category="${esc(code)}" ${state.hiddenCategories.has(code)?'':'checked'}><label>${esc(g.name)}<small>${g.count} позиций</small></label></div>`).join('')||'<div class="hint" style="padding:12px">Нет категорий для выбранного приёма пищи</div>';$('adminList').innerHTML=items.filter(x=>`${x.code} ${x.w.WaresName} ${x.w.WaresShortName}`.toLocaleLowerCase('ru').includes(term)).map(x=>`<div class="admin-item"><input type="checkbox" data-code="${esc(x.code)}" ${state.hidden.has(x.code)?'':'checked'}><label>${esc(x.w.WaresShortName||x.w.WaresName)}<small>${esc(x.code)} · ${esc(x.cat)}</small></label></div>`).join('')||'<div class="hint" style="padding:12px">Нет позиций для выбранного приёма пищи</div>';
 const mealNames={'0':'ВНЕ ГРАФИКА','1':'ЗАВТРАК','2':'ОБЕД','3':'УЖИН','4':'КОД 4','11':'КОД 11'},groups=new Map();for(const x of toShow){if(!groups.has(x.cat))groups.set(x.cat,[]);groups.get(x.cat).push(x)}const date=$('menuDate').value?new Date($('menuDate').value+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Дата не задана';const rows=[...groups].map(([cat,arr])=>`<div class="cat">${esc(cat)}</div>${arr.map(x=>{const pr=priceText(x);const split=splitNameWeight(x.w.WaresShortName||x.w.WaresName,x.w.Weight,x.w.WaresUnit);return `<div class="item"><div class="name">${esc(split.title)}<div class="sub">${esc(x.w.Calorie?Math.round(num(x.w.Calorie))+' ккал':'')}</div></div><div class="num">${pr.a?esc(pr.a)+' ₽':'<span class="dash">—</span>'}</div><div class="num">${pr.b?esc(pr.b)+' ₽':'<span class="dash">—</span>'}</div><div class="num">${split.weight?esc(split.weight):'<span class="dash">—</span>'}</div><div class="num">${x.w.Calorie?esc(Math.round(num(x.w.Calorie))):'<span class="dash">—</span>'}</div></div>`}).join('')}`).join('');const count=toShow.length;const scale=Math.min(1,44/Math.max(1,count));$('screen').innerHTML=`<div class="screen-top"><div class="logo">IFCM</div><div class="menu-word">МЕНЮ</div></div><div class="meta"><div class="meal">${mealNames[$('meal').value]||'МЕНЮ'}</div><div class="date">${esc(date)}</div></div><div class="tablehead"><div>Наименование блюда</div><div class="num">По карте</div><div class="num">Без карты</div><div class="num">Вес</div><div class="num">Ккал</div></div><div class="tablebody" style="overflow:hidden;font-size:${Math.max(9,Math.min(12,12*scale))}px">${rows||($('meal').value==='0'?'<div class="empty">Сейчас вне расписания столовой.<br>Меню появится с 07:00.</div>':'<div class="empty">Нет данных для показа.<br>Проверьте файлы и привязку приёма пищи.</div>')}</div>`;
 const missing=items.length&&!items.some(x=>x.associated);if(!state.wares.length)setStatus('Загрузите Wares.txt. Для фильтрации также нужен LunchWares с данными или поле ServiceCode.',false);else if(!state.lunch.length&&!state.wares.some(w=>w.ServiceCode))setStatus('Данные загружены, но назначения блюд на приёмы пищи не найдены: LunchWares.txt пустой и в Wares.txt нет ServiceCode. Добавьте связку, иначе список будет пустым.',false);else if(state.lunch.length===0)setStatus(`Импортировано ${state.wares.length} строк номенклатуры и ${state.prices.length} строк цен. Проверьте выбранные дату, станцию и прайс-лист.`,true);else setStatus(`Импортировано: ${state.wares.length} строк номенклатуры, ${state.prices.length} цен, ${state.lunch.length} связей приёмов пищи.`,true);}
-document.addEventListener('change',e=>{if(e.target.id==='mealMode'){localStorage.setItem('ifcm-mealMode',e.target.value);applyMealMode();render()}else if(e.target.id==='meal'){if($('mealMode').value==='auto'){$('mealMode').value='manual';localStorage.setItem('ifcm-mealMode','manual')}localStorage.setItem('ifcm-mealManual',e.target.value);render()}else if(e.target.matches('.category-toggle')){const c=e.target.dataset.category;e.target.checked?state.hiddenCategories.delete(c):state.hiddenCategories.add(c);localStorage.setItem('ifcm-hiddenCategories',JSON.stringify([...state.hiddenCategories]));render()}else if(e.target.matches('.admin-item input')){const c=e.target.dataset.code;e.target.checked?state.hidden.delete(c):state.hidden.add(c);localStorage.setItem('ifcm-hidden',JSON.stringify([...state.hidden]));render()}else if(['station','priceList','noCard','showNoPrice','factor'].includes(e.target.id)){localStorage.setItem('ifcm-'+e.target.id,e.target.id==='showNoPrice'?String(e.target.checked):e.target.value);render()}});$('search').addEventListener('input',render);$('allOn').onclick=()=>{visibleItems().forEach(x=>state.hidden.delete(x.code));localStorage.setItem('ifcm-hidden',JSON.stringify([...state.hidden]));render()};$('allOff').onclick=()=>{visibleItems().forEach(x=>state.hidden.add(x.code));localStorage.setItem('ifcm-hidden',JSON.stringify([...state.hidden]));render()};$('allCategoriesOn').onclick=()=>{state.hiddenCategories.clear();localStorage.setItem('ifcm-hiddenCategories','[]');render()};$('allCategoriesOff').onclick=()=>{allCategoryGroups().forEach((_,code)=>state.hiddenCategories.add(code));localStorage.setItem('ifcm-hiddenCategories',JSON.stringify([...state.hiddenCategories]));render()};$('publicBtn').onclick=()=>window.open(location.href.split('?')[0]+'?kiosk=1','_blank','noopener');$('kioskBtn').onclick=()=>{document.body.classList.toggle('kiosk');document.body.classList.toggle('previewmode');$('kioskBtn').textContent=document.body.classList.contains('kiosk')?'Выйти из табло':'Предпросмотр табло'};$('backPreview').onclick=()=>{document.body.classList.remove('kiosk','previewmode');$('kioskBtn').textContent='Предпросмотр табло'};$('printBtn').onclick=()=>print();for(const id of ['station','priceList','noCard','showNoPrice','factor']){const val=localStorage.getItem('ifcm-'+id);if(val!==null){if(id==='showNoPrice')$(id).checked=val==='true';else if($(id))$(id).value=val}}$('mealMode').value=localStorage.getItem('ifcm-mealMode')||'auto';applyMealMode();$('menuDate').value=localToday();setInterval(()=>{const currentMeal=mealForNow();if($('mealMode').value==='auto'&&$('meal').value!==currentMeal){$('meal').value=currentMeal;render()}const today=localToday();if($('menuDate').value!==today){$('menuDate').value=today;render()}},60000);if(new URLSearchParams(location.search).get('kiosk')==='1')document.body.classList.add('kiosk');window.addEventListener('storage',e=>{if(e.key==='ifcm-hidden')state.hidden=new Set(JSON.parse(e.newValue||'[]'));else if(e.key==='ifcm-hiddenCategories')state.hiddenCategories=new Set(JSON.parse(e.newValue||'[]'));else if(e.key?.startsWith('ifcm-')){const k=e.key.slice(5);if(['wares','prices','lunch','bar'].includes(k))state[k]=JSON.parse(e.newValue||'[]');else if(['mealMode','mealManual'].includes(k)){if(k==='mealMode')$('mealMode').value=e.newValue||'auto';applyMealMode()}else if(['menuDate','station','priceList','noCard','showNoPrice','factor'].includes(k)){if(k==='showNoPrice')$(k).checked=e.newValue==='true';else if($(k))$(k).value=e.newValue||''}}render()});render();syncFolderData();setInterval(syncFolderData,10000);
+document.addEventListener('change',e=>{if(e.target.id==='mealMode'){localStorage.setItem('ifcm-mealMode',e.target.value);applyMealMode();render()}else if(e.target.id==='meal'){if($('mealMode').value==='auto'){$('mealMode').value='manual';localStorage.setItem('ifcm-mealMode','manual')}localStorage.setItem('ifcm-mealManual',e.target.value);render()}else if(e.target.matches('.category-toggle')){const c=e.target.dataset.category;e.target.checked?state.hiddenCategories.delete(c):state.hiddenCategories.add(c);localStorage.setItem('ifcm-hiddenCategories',JSON.stringify([...state.hiddenCategories]));render()}else if(e.target.matches('.admin-item input')){const c=e.target.dataset.code;e.target.checked?state.hidden.delete(c):state.hidden.add(c);localStorage.setItem('ifcm-hidden',JSON.stringify([...state.hidden]));render()}else if(['station','priceList','noCard','showNoPrice','factor'].includes(e.target.id)){localStorage.setItem('ifcm-'+e.target.id,e.target.id==='showNoPrice'?String(e.target.checked):e.target.value);render()}});$('search').addEventListener('input',render);$('allOn').onclick=()=>{visibleItems().forEach(x=>state.hidden.delete(x.code));localStorage.setItem('ifcm-hidden',JSON.stringify([...state.hidden]));render()};$('allOff').onclick=()=>{visibleItems().forEach(x=>state.hidden.add(x.code));localStorage.setItem('ifcm-hidden',JSON.stringify([...state.hidden]));render()};$('allCategoriesOn').onclick=()=>{state.hiddenCategories.clear();localStorage.setItem('ifcm-hiddenCategories','[]');render()};$('allCategoriesOff').onclick=()=>{allCategoryGroups().forEach((_,code)=>state.hiddenCategories.add(code));localStorage.setItem('ifcm-hiddenCategories',JSON.stringify([...state.hiddenCategories]));render()};$('publicBtn').onclick=()=>window.open(location.href.split('?')[0]+'?kiosk=1','_blank','noopener');$('kioskBtn').onclick=()=>{document.body.classList.toggle('kiosk');document.body.classList.toggle('previewmode');$('kioskBtn').textContent=document.body.classList.contains('kiosk')?'Выйти из табло':'Предпросмотр табло'};$('backPreview').onclick=()=>{document.body.classList.remove('kiosk','previewmode');$('kioskBtn').textContent='Предпросмотр табло'};$('printBtn').onclick=()=>print();for(const id of ['station','priceList','noCard','showNoPrice','factor']){const val=localStorage.getItem('ifcm-'+id);if(val!==null){if(id==='showNoPrice')$(id).checked=val==='true';else if($(id))$(id).value=val}}$('mealMode').value=localStorage.getItem('ifcm-mealMode')||'auto';applyMealMode();$('menuDate').value=localToday();setInterval(()=>{const currentMeal=mealForNow();if($('mealMode').value==='auto'&&$('meal').value!==currentMeal){$('meal').value=currentMeal;render()}const today=localToday();if($('menuDate').value!==today){$('menuDate').value=today;render()}},60000);if(new URLSearchParams(location.search).get('kiosk')==='1')document.body.classList.add('kiosk');window.addEventListener('storage',e=>{if(e.key==='ifcm-hidden')state.hidden=new Set(JSON.parse(e.newValue||'[]'));else if(e.key==='ifcm-hiddenCategories')state.hiddenCategories=new Set(JSON.parse(e.newValue||'[]'));else if(e.key?.startsWith('ifcm-')){const k=e.key.slice(5);if(['wares','prices','lunch','bar'].includes(k))state[k]=JSON.parse(e.newValue||'[]');else if(['mealMode','mealManual'].includes(k)){if(k==='mealMode')$('mealMode').value=e.newValue||'auto';applyMealMode()}else if(['menuDate','station','priceList','noCard','showNoPrice','factor'].includes(k)){if(k==='showNoPrice')$(k).checked=e.newValue==='true';else if($(k))$(k).value=e.newValue||''}}render()});render();syncFolderData();setInterval(syncFolderData,60000);
+</script>
+<script>
+(() => {
+  const configKeys = [
+    'ifcm-hidden', 'ifcm-hiddenCategories', 'ifcm-mealMode', 'ifcm-mealManual',
+    'ifcm-station', 'ifcm-priceList', 'ifcm-noCard', 'ifcm-showNoPrice', 'ifcm-factor'
+  ];
+  const kioskMode = new URLSearchParams(location.search).get('kiosk') === '1';
+  const originalSetItem = Storage.prototype.setItem;
+  let initialized = false;
+  let applyingRemote = false;
+  let localDirty = false;
+  let lastSignature = '';
+  let saveTimer = null;
+
+  const originalPriceOptions = priceOptions;
+  priceOptions = function() {
+    const preferred = localStorage.getItem('ifcm-priceList') || $('priceList').value;
+    originalPriceOptions();
+    if ([...$('priceList').options].some(option => option.value === preferred)) {
+      $('priceList').value = preferred;
+    }
+  };
+
+  function readConfig() {
+    return Object.fromEntries(configKeys.map(key => [key, localStorage.getItem(key)]));
+  }
+
+  function applyConfig(config) {
+    applyingRemote = true;
+    try {
+      for (const key of configKeys) {
+        if (!Object.prototype.hasOwnProperty.call(config, key)) continue;
+        if (config[key] === null) localStorage.removeItem(key);
+        else originalSetItem.call(localStorage, key, String(config[key]));
+      }
+      state.hidden = new Set(JSON.parse(localStorage.getItem('ifcm-hidden') || '[]'));
+      state.hiddenCategories = new Set(JSON.parse(localStorage.getItem('ifcm-hiddenCategories') || '[]'));
+      $('mealMode').value = localStorage.getItem('ifcm-mealMode') || 'auto';
+      $('station').value = localStorage.getItem('ifcm-station') || '';
+      $('noCard').value = localStorage.getItem('ifcm-noCard') || 'hide';
+      $('showNoPrice').checked = localStorage.getItem('ifcm-showNoPrice') === 'true';
+      $('factor').value = localStorage.getItem('ifcm-factor') || '2.16';
+      $('menuDate').value = localToday();
+      applyMealMode();
+      priceOptions();
+      render();
+    } finally {
+      applyingRemote = false;
+    }
+  }
+
+  async function saveConfig() {
+    try {
+      const response = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readConfig())
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const result = await response.json();
+      lastSignature = JSON.stringify(result.config);
+      localDirty = false;
+    } catch (error) {
+      localDirty = false;
+      if (!kioskMode) setStatus('Не удалось сохранить общие настройки: ' + error.message, false);
+    }
+  }
+
+  function scheduleSave() {
+    localDirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveConfig, 400);
+  }
+
+  Storage.prototype.setItem = function(key, value) {
+    originalSetItem.call(this, key, value);
+    if (this === localStorage && configKeys.includes(key) && initialized && !applyingRemote && !kioskMode) {
+      scheduleSave();
+    }
+  };
+
+  async function syncConfig() {
+    try {
+      const response = await fetch('/api/config', { cache: 'no-store' });
+      if (!response.ok) return;
+      const result = await response.json();
+      const config = result.config;
+      if (config === null) {
+        if (!kioskMode && !initialized) {
+          initialized = true;
+          await saveConfig();
+        }
+        return;
+      }
+      initialized = true;
+      const signature = JSON.stringify(config);
+      if (signature !== lastSignature && !localDirty) {
+        applyConfig(config);
+        lastSignature = signature;
+      }
+    } catch (error) {
+      console.warn('Не удалось синхронизировать общие настройки', error);
+    }
+  }
+
+  syncConfig();
+  setInterval(syncConfig, 4000);
+})();
 </script></body></html>
 
 
